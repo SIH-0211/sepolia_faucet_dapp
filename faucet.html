@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sepolia Faucet DApp</title>
+    <!-- Modern Google Font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --container-bg: #1e293b;
+            --primary-accent: #3b82f6;
+            --primary-hover: #2563eb;
+            --text-color: #f8fafc;
+            --text-muted: #94a3b8;
+            --success-color: #10b981;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            margin: 0;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            background: var(--container-bg);
+            padding: 2.5rem;
+            border-radius: 16px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.4);
+            width: 100%;
+            max-width: 500px;
+            text-align: center;
+        }
+
+        h1 {
+            margin-top: 0;
+            color: var(--text-color);
+            font-weight: 700;
+        }
+
+        .btn {
+            background: var(--primary-accent);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 600;
+            margin: 15px 0;
+            transition: all 0.2s;
+            width: 100%;
+        }
+
+        .btn:hover:not(:disabled) {
+            background: var(--primary-hover);
+            transform: translateY(-1px);
+        }
+
+        .btn:disabled {
+            background: #475569;
+            color: var(--text-muted);
+            cursor: not-allowed;
+        }
+
+        .info-box {
+            background: #0f172a;
+            padding: 20px;
+            border-radius: 12px;
+            margin: 20px 0;
+            text-align: left;
+            border: 1px solid #334155;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 12px;
+            border-bottom: 1px dashed #334155;
+            padding-bottom: 8px;
+        }
+
+        .info-row:last-child {
+            margin-bottom: 0;
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .info-label {
+            color: var(--text-muted);
+            font-weight: 600;
+        }
+
+        .info-value {
+            font-weight: 600;
+            color: var(--primary-accent);
+        }
+
+        #txInfo {
+            display: none;
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid var(--success-color);
+            padding: 15px;
+            border-radius: 8px;
+            margin-top: 15px;
+        }
+
+        #txInfo p {
+            margin: 0 0 10px 0;
+            color: var(--success-color);
+            font-weight: 600;
+        }
+
+        #txLink {
+            color: var(--primary-accent);
+            text-decoration: none;
+            font-size: 0.9rem;
+            word-break: break-all;
+        }
+
+        #txLink:hover {
+            text-decoration: underline;
+        }
+
+        .chart-container {
+            margin-top: 30px;
+            background: #0f172a;
+            padding: 15px;
+            border-radius: 12px;
+            border: 1px solid #334155;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>Sepolia Faucet 🚰</h1>
+
+        <button id="connectBtn" class="btn">🦊 Connect MetaMask</button>
+
+        <div class="info-box">
+            <div class="info-row">
+                <span class="info-label">Connected Wallet</span>
+                <span class="info-value" id="walletAddress">Not connected</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Faucet Balance</span>
+                <span class="info-value"><span id="faucetBalance">0.00</span> ETH</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Request Amount</span>
+                <span class="info-value">0.01 ETH</span>
+            </div>
+        </div>
+
+        <button id="claimBtn" class="btn" disabled>Claim 0.01 ETH</button>
+
+        <div id="txInfo">
+            <p>✅ ETH Claimed Successfully!</p>
+            <a id="txLink" href="#" target="_blank">View Transaction on Etherscan ↗</a>
+        </div>
+
+        <div class="chart-container">
+            <canvas id="balanceChart"></canvas>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/5.7.2/ethers.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <script>
+        // ==============================================================================
+        // STEP: PASTE YOUR DEPLOYED CONTRACT ADDRESS HERE
+        // ==============================================================================
+        const CONTRACT_ADDRESS = "YOUR_CONTRACT_ADDRESS_HERE";
+
+        // ==============================================================================
+        // STEP: PASTE YOUR CONTRACT ABI HERE (Replace the array below if needed)
+        // ==============================================================================
+        const CONTRACT_ABI = [
+            {
+                "inputs": [],
+                "name": "claim",
+                "outputs": [],
+                "stateMutability": "nonpayable",
+                "type": "function"
+            },
+            {
+                "stateMutability": "payable",
+                "type": "receive"
+            },
+            {
+                "stateMutability": "payable",
+                "type": "fallback"
+            }
+        ];
+
+        let provider, signer, faucetContract;
+        let balanceHistory = [];
+        let timeLabels = [];
+        let chartInstance = null;
+
+        // DOM Elements
+        const connectBtn = document.getElementById('connectBtn');
+        const claimBtn = document.getElementById('claimBtn');
+        const walletAddressEl = document.getElementById('walletAddress');
+        const faucetBalanceEl = document.getElementById('faucetBalance');
+        const txInfoEl = document.getElementById('txInfo');
+        const txLinkEl = document.getElementById('txLink');
+
+        // Initialize Chart.js
+        function initChart() {
+            const ctx = document.getElementById('balanceChart').getContext('2d');
+            Chart.defaults.color = '#94a3b8';
+            chartInstance = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: timeLabels,
+                    datasets: [{
+                        label: 'Faucet Balance (ETH)',
+                        data: balanceHistory,
+                        borderColor: '#3b82f6',
+                        backgroundColor: 'rgba(59, 130, 246, 0.2)',
+                        fill: true,
+                        tension: 0.4,
+                        borderWidth: 2,
+                        pointBackgroundColor: '#3b82f6'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { display: false },
+                        title: { display: true, text: 'Live Faucet Balance Tracker', color: '#f8fafc' }
+                    },
+                    scales: {
+                        x: {
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                        },
+                        y: {
+                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+                            beginAtZero: false
+                        }
+                    }
+                }
+            });
+        }
+
+        // Update Chart with new Balance
+        function updateChart(newBalance) {
+            const now = new Date();
+            const timeString = `${now.getHours()}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+
+            timeLabels.push(timeString);
+            balanceHistory.push(newBalance);
+
+            // Keep only last 10 data points
+            if (timeLabels.length > 10) {
+                timeLabels.shift();
+                balanceHistory.shift();
+            }
+            chartInstance.update();
+        }
+
+        // Fetch and display Faucet Info
+        async function fetchBalance() {
+            if (!provider || !CONTRACT_ADDRESS || CONTRACT_ADDRESS === "YOUR_CONTRACT_ADDRESS_HERE") return;
+            try {
+                const balance = await provider.getBalance(CONTRACT_ADDRESS);
+                const ethBalance = ethers.utils.formatEther(balance);
+                faucetBalanceEl.innerText = parseFloat(ethBalance).toFixed(4); // Format to 4 decimal places
+                updateChart(parseFloat(ethBalance));
+            } catch (error) {
+                console.error("Error fetching balance:", error);
+            }
+        }
+
+        // Connect to Metamask
+        connectBtn.addEventListener('click', async () => {
+            if (typeof window.ethereum !== 'undefined') {
+                try {
+                    // Request account access
+                    await window.ethereum.request({ method: 'eth_requestAccounts' });
+
+                    provider = new ethers.providers.Web3Provider(window.ethereum);
+                    signer = provider.getSigner();
+
+                    const address = await signer.getAddress();
+                    walletAddressEl.innerText = `${address.substring(0, 6)}...${address.substring(address.length - 4)}`;
+                    connectBtn.innerText = "Wallet Connected ✅";
+                    connectBtn.disabled = true;
+
+                    // Initialize contract
+                    if (CONTRACT_ADDRESS !== "YOUR_CONTRACT_ADDRESS_HERE") {
+                        faucetContract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, signer);
+                        claimBtn.disabled = false;
+                        await fetchBalance();
+                    } else {
+                        alert("⚠️ Developer: Please paste the deployed CONTRACT_ADDRESS in the HTML file first.");
+                    }
+
+                    // Setup listener for account changes
+                    window.ethereum.on('accountsChanged', () => window.location.reload());
+                    window.ethereum.on('chainChanged', () => window.location.reload());
+
+                } catch (err) {
+                    console.error(err);
+                    alert("Failed to connect MetaMask");
+                }
+            } else {
+                alert("Please install the MetaMask extension!");
+            }
+        });
+
+        // Claim ETH Method
+        claimBtn.addEventListener('click', async () => {
+            if (!faucetContract) return;
+
+            try {
+                claimBtn.disabled = true;
+                claimBtn.innerText = "⏳ Processing Transaction...";
+                txInfoEl.style.display = "none";
+
+                // Send claim transaction
+                const tx = await faucetContract.claim();
+                console.log("Transaction Hash:", tx.hash);
+
+                // Wait until the transaction is mined
+                await tx.wait();
+
+                // Transaction Success Handling
+                txLinkEl.href = `https://sepolia.etherscan.io/tx/${tx.hash}`;
+                txInfoEl.style.display = "block";
+
+                // Refresh the displayed balance
+                await fetchBalance();
+            } catch (error) {
+                console.error(error);
+                // Quick error extraction to check reason
+                let errorMessage = "Claim Failed! Check console. ";
+                if (error.data && error.data.message) {
+                    errorMessage += error.data.message;
+                } else if (error.message) {
+                    errorMessage += error.message;
+                }
+                alert(errorMessage);
+            } finally {
+                claimBtn.disabled = false;
+                claimBtn.innerText = "Claim 0.01 ETH";
+            }
+        });
+
+        // Run chart init on page load
+        window.addEventListener('load', () => {
+            initChart();
+        });
+    </script>
+</body>
+
+</html>
